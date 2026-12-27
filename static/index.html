@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Payment dispute agent</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 720px; margin: 32px auto; padding: 0 16px; color: #1c2430; background: #fff; }
+  h1 { font-size: 24px; margin: 0; }
+  label { display: block; font-weight: 600; margin: 20px 0 6px; }
+  select, textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; border: 1px solid #8a94a3; border-radius: 6px; }
+  button { font: inherit; font-weight: 600; margin-top: 12px; padding: 10px 20px; border: 0; border-radius: 6px; background: #14508c; color: #fff; cursor: pointer; }
+  button:disabled { background: #667; cursor: wait; }
+  #answer { margin-top: 24px; }
+  .action { font-size: 22px; font-weight: 700; }
+  .step { border-top: 1px solid #d5dae1; padding: 10px 0; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; margin: 4px 0 0; }
+</style>
+<h1>Payment dispute agent</h1>
+<p>Orders and complaints are made up. The language model runs on this computer.</p>
+<label for="case">Example</label>
+<select id="case"></select>
+<label for="complaint">Complaint (you can edit it)</label>
+<textarea id="complaint" rows="4"></textarea>
+<button id="go">Decide</button>
+<div id="answer" aria-live="polite"></div>
+<script>
+const $ = id => document.getElementById(id);
+const words = { refund: "Refund", reject: "Reject", human: "Pass to a human" };
+let cases = [];
+
+function add(parent, tag, text, className) {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  if (className) el.className = className;
+  parent.append(el);
+  return el;
+}
+
+function show() {
+  $("complaint").value = cases.find(c => c.id === $("case").value).complaint;
+  $("answer").replaceChildren();
+}
+
+async function decide() {
+  const box = $("answer"), chosen = cases.find(c => c.id === $("case").value);
+  const edited = $("complaint").value !== chosen.complaint;
+  $("go").disabled = true;
+  box.replaceChildren();
+  add(box, "p", "Working on it...");
+  try {
+    const reply = await fetch("/handle", { method: "POST",
+      body: JSON.stringify({ case: chosen.id, complaint: $("complaint").value }) });
+    const out = await reply.json();
+    if (out.error) throw new Error(out.error);
+    box.replaceChildren();
+    add(box, "div", words[out.action], "action");
+    add(box, "p", `${out.reason} (${out.rule || "no rule"}, ${out.seconds} seconds)`);
+    if (out.guard) add(box, "p", `The model said ${out.model_action}. The safety check changed it: ${out.guard}.`);
+    if (!edited) add(box, "p", `Right answer for this example: ${words[chosen.answer]}`);
+    out.steps.forEach((s, i) => {
+      const step = add(box, "div", "", "step");
+      add(step, "strong", `Step ${i + 1}: ${s.tool}`);
+      add(step, "pre", JSON.stringify(s.input));
+      if (s.tool !== "decide") add(step, "pre", JSON.stringify(s.result, null, 1));
+    });
+  } catch (error) {
+    box.replaceChildren();
+    add(box, "p", "That didn't work: " + error.message);
+  }
+  $("go").disabled = false;
+}
+
+fetch("/cases").then(r => r.json()).then(list => {
+  cases = list;
+  for (const c of cases) {
+    const option = add($("case"), "option", `${c.item}${c.trick ? " (trick: " + c.trick + ")" : ""}`);
+    option.value = c.id;
+  }
+  show();
+});
+$("case").onchange = show;
+$("go").onclick = decide;
+</script>
+</html>
